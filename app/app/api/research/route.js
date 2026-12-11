@@ -12,7 +12,7 @@ export async function POST(request) {
 
   const body = await request.json().catch(() => ({}));
   const clean = (v) => (typeof v === "string" ? v.trim().slice(0, 300) : "");
-  const req = { category: clean(body.category), projectType: clean(body.projectType), role: clean(body.role), requirements: clean(body.requirements) };
+  const req = { category: clean(body.category), projectType: clean(body.projectType), role: clean(body.role), requirements: clean(body.requirements), multipliers: Object.fromEntries(["Europe","MENA","SEA","India"].map((r) => [r, Number(body.multipliers?.[r]) || 0])) };
   if (!req.category && !req.projectType && !req.role && !req.requirements)
     return Response.json({ error: "Enter at least one of category, project type, requirement or job title." }, { status: 400 });
 

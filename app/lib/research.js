@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { COMPETITORS } from "./competitors.js";
+import { loadInternal } from "./internal.js";
 
 const RESEARCH_MODEL = process.env.RESEARCH_MODEL || "claude-sonnet-5-5";
 const SYNTH_MODEL = process.env.SYNTH_MODEL || "claude-sonnet-5-5";
@@ -62,6 +63,22 @@ Return compact notes (max ~350 words) in this form, one bullet per field, each w
   return runWithSearch(client, { model: RESEARCH_MODEL, system, prompt, maxSearches: MAX_SEARCHES });
 }
 
+const REGIONS = {
+  Europe: "Europe (EU/UK; note Western vs Eastern Europe differences)",
+  MENA: "MENA (Middle East and North Africa; note Gulf vs North Africa differences)",
+  SEA: "Southeast Asia (e.g. Philippines, Vietnam, Indonesia, Malaysia, Singapore, Thailand)",
+  India: "India",
+};
+
+async function researchRegion(client, region, req) {
+  const system = `You are a compensation researcher. Today is ${today()}. Use live web search; never answer from memory.
+${EVIDENCE_RULES}`;
+  const prompt = `For this kind of expert AI-training / annotation work:
+${requestSummary(req)}
+Research ${REGIONS[region]} pay: (1) what AI-data marketplaces (Mercor, Outlier/Scale, Alignerr, Turing, Toloka, Appen, Invisible, micro1, DataAnnotation, Prolific etc.) offer contributors in this region for the same role/credential, hourly, ideally with the US rate for the same role/listing so a ratio can be computed; (2) typical local professional pay for that profession in the region converted to USD/hour (state FX/source); (3) cost-of-living / PPP context (e.g. World Bank PPP conversion factor). Return compact notes (max 300 words), each figure with [source URL | date or "undated" | High/Medium/Low]. End with "Supported ${region}-to-US ratio: ..." giving a ratio ONLY if computed from cited figures (show the arithmetic), else "No data found".`;
+  return runWithSearch(client, { model: RESEARCH_MODEL, system, prompt, maxSearches: 6 });
+}
+
 async function discoverOthers(client, req) {
   const names = COMPETITORS.map((c) => c.name).join(", ");
   const system = `You are a competitive-intelligence researcher. Today is ${today()}. Use live web search; never answer from memory.
@@ -74,9 +91,12 @@ Return up to 4 new players, each with 1-2 lines on what they offer fellows (pay,
 
 export async function* runResearch(req, apiKey) {
   const client = new Anthropic({ apiKey, maxRetries: 4 });
+  const ov = {}; for (const r of Object.keys(REGIONS)) { const v = Number(req.multipliers?.[r]); if (v > 0 && v <= 2) ov[r] = v; }
+  const internal = loadInternal();
   const notes = {};
   const queue = [...COMPETITORS.map((c) => ({ key: c.name, fn: () => researchCompetitor(client, c, req) })),
-    { key: "__discover__", fn: () => discoverOthers(client, req) }];
+    { key: "__discover__", fn: () => discoverOthers(client, req) },
+    ...Object.keys(REGIONS).map((r) => ({ key: `__region_${r}__`, fn: () => researchRegion(client, r, req) }))];
   const events = [];
   let wake;
   const push = (e) => { events.push(e); wake?.(); };
@@ -103,18 +123,22 @@ export async function* runResearch(req, apiKey) {
   const missed = COMPETITORS.filter((c) => notes[c.name]?.startsWith("RESEARCH FAILED")).map((c) => c.name);
   const system = `You write competitor-intel briefs for team leaders scoping AI expert-annotation projects. Today is ${today()}.
 ${EVIDENCE_RULES}
-Use ONLY the research notes provided. Do not add facts from memory. Output markdown exactly in this order:
+Use ONLY the research notes and internal benchmarks provided. Do not add facts from memory. Output markdown exactly in this order:
 # Competitor Intel Brief: <category / role>
 _Run date: ${today()} | Request: <as typed> | Assumptions: <list>_
 Then a line: "Covered: <competitors with data>. Not reached / no data: <list>."
 ## At a glance  (5 bullets max: Pay range seen (low-high, unit, N of M competitors with data), Dominant pay model, Biggest gap in market, Top opportunity, Data quality)
 ## Comparison  (markdown table; columns: Competitor | HQ | Pay range | Pay model | Flexibility | Onboarding / assessment | Perks | Credential handling | Source / date / confidence). One row per competitor covered, plus any newly found players marked "new". Cells terse. Every row has a link and a date or "No data found". Put links as markdown links.
 ## Opportunities to respond  (ranked; each tied to competitor rows; mark Evidence or Inference; confidence tag)
+## Recommended pay
+Subsections for "### United States" (the base), "### Europe", "### MENA", "### Southeast Asia" and "### India". For the requested title give a recommended hourly USD range (low / target / high) for US with step-by-step justification: (a) competitor listed/reported pay from the notes, (b) Handshake past-project hourly pay for the closest domain/tier from the INTERNAL BENCHMARKS (cite as "Handshake past projects, n projects, n fellows, median/p25/p75"; say plainly which domain/tier you used as a proxy and why, since internal rows are by domain and tier, not exact job title), (c) how you weigh them. Never invent numbers; show the arithmetic. For each other region derive a regional multiplier vs US from that region's research notes (competitor regional rates, local expert pay, PPP) and the internal observed regional pairs, show the evidence and arithmetic, and apply it to the US range. If the team supplied an override multiplier for a region (given below) use it as the applied value, and say whether the evidence supports it. If a region has no data, say "No data found" and use no multiplier except an override. Finish with a "Regional multipliers" table: Region | Evidence-based multiplier | Applied | Sources/dates | Confidence. Table: Region | Low | Target | High | Basis | Confidence. Mark internal-derived figures "Internal" and competitor-derived "External". If no internal data was provided, say so and base it on competitors only.
 ## Data gaps & caveats
 ## Sources  (numbered: title, url, date)
 If a role was given, state credential handling per competitor. No unsourced numbers anywhere, including At a glance.`;
   const user = `Request:\n${requestSummary(req)}\n\nCompetitors researched: ${reached.join(", ")}\nResearch failed for: ${missed.join(", ") || "none"}\n\nRESEARCH NOTES\n` +
     COMPETITORS.map((c) => `### ${c.name} (${c.brands}; HQ ${c.hq})\n${notes[c.name]}`).join("\n\n") +
+    `\n\n### Regional research\n${Object.keys(REGIONS).map((r) => `#### ${r}\n${notes[`__region_${r}__`]}`).join("\n\n")}` +
+    `\n\n### INTERNAL BENCHMARKS (Handshake past projects; private, aggregates only)\n${internal ? JSON.stringify(internal) : "NOT PROVIDED"}\nTeam override multipliers vs US (apply when present): ${JSON.stringify(ov)}` +
     `\n\n### Newly discovered players\n${notes.__discover__}`;
   const stream = client.messages.stream({ model: SYNTH_MODEL, max_tokens: 12000, system, messages: [{ role: "user", content: user }] });
   for await (const ev of stream) {

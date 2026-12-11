@@ -18,3 +18,10 @@ npm run dev
 
 ## Optional env vars
 `RESEARCH_MODEL`, `SYNTH_MODEL` (default `claude-sonnet-5-5`), `MAX_SEARCHES_PER_COMPETITOR` (6), `RESEARCH_CONCURRENCY` (5).
+
+## Pay benchmarks from past Handshake projects (private, optional)
+The brief includes a "Recommended pay" section with US and India subsections. If you provide internal aggregates, it uses past Handshake project pay as evidence; otherwise it uses competitors only.
+- **This repo is public. Never commit internal data.** `app/data/internal-benchmarks.json` is gitignored.
+- To enable on Vercel: paste the JSON (minified, one line) into the env var `INTERNAL_BENCHMARKS_JSON` in Project Settings > Environment Variables. It stays server-side; the app only sends it to the Anthropic API for each run and shows derived numbers in briefs.
+- Anyone who can open your deployed URL can read pay conclusions in briefs, so set `APP_PASSWORD`, and ideally make this repo private and enable Vercel Deployment Protection.
+- Regional multipliers (Europe, MENA, SEA, India vs US) are researched live every run from sources with dates and confidence; optional boxes on the page let you override any of them.
